@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>Clausulazo a Mbappé al Mister Calvo</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <!-- Usamos Orbitron (tipografía digital) desde Google Fonts -->
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #000;
+      --fg: #fff;
+    }
+    html,body {
+      height: 100%;
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      font-family: "Orbitron", "Segoe UI", Roboto, Arial, sans-serif;
+    }
+
+    /* Contenedor central */
+    .wrap {
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 1rem;
+      text-align: center;
+    }
+
+    /* Texto superior */
+    .titulo {
+      font-size: clamp(1.2rem, 3.8vw, 3rem);
+      letter-spacing: 0.05em;
+      font-weight: 700;
+      margin: 0;
+    }
+
+    /* Contador: grandes números digitales */
+    #contador {
+      font-size: clamp(2.8rem, 9vw, 12rem); /* responsivo */
+      font-weight: 900;
+      line-height: 1;
+      margin: 0;
+      min-width: 1ch;
+    }
+
+    /* Formato de las unidades (D H M S) */
+    .unidad {
+      display: inline-block;
+      font-size: 0.26em;
+      vertical-align: top;
+      margin-left: 0.45em;
+      opacity: 0.9;
+      letter-spacing: 0.1em;
+    }
+
+    /* Botón para permitir sonido (necesario por autoplay) */
+    #enableSound {
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%,-50%);
+      background: transparent;
+      color: var(--fg);
+      border: 2px solid var(--fg);
+      padding: 0.8rem 1.2rem;
+      font-family: inherit;
+      font-size: 1rem;
+      cursor: pointer;
+      border-radius: 8px;
+      backdrop-filter: blur(2px);
+      z-index: 999;
+    }
+    #enableSound.hidden { display: none; }
+
+    /* Pequeño texto de ayuda (oculto en pantallas pequeñas) */
+    .hint {
+      font-size: 0.9rem;
+      opacity: 0.8;
+      margin-top: 0.4rem;
+    }
+
+    /* Evitar selección de texto accidental */
+    * { user-select: none; -webkit-user-select: none; -moz-user-select: none; }
+
+    @media (max-width:600px){
+      .unidad { display: none; } /* para móviles se muestran solo números */
+      #contador { font-size: calc(18vw); }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap" id="app">
+    <h1 class="titulo">Clausulazo a Mbappé al Mister Calvo</h1>
+    <div id="contador" aria-live="polite">--d --:--:--</div>
+    <div class="hint">Fecha objetivo: 24 de noviembre de 2025 — 14:55 (Europa/Madrid)</div>
+  </div>
+
+  <button id="enableSound" title="Activar sonido">Haz clic para activar sonido</button>
+
+  <script>
+    /******************************************************************
+     * Cuenta atrás hasta 24 nov 2025 14:55 (hora Europa/Madrid, CET UTC+1)
+     *
+     * Nota técnica: en noviembre 2025 Madrid está en UTC+1.
+     * Calculamos el objetivo en UTC para que funcione igual en cualquier cliente.
+     ******************************************************************/
+
+    // Objetivo en UTC: 2025-11-24 13:55:00 UTC (porque 14:55 CET = 13:55 UTC)
+    const objetivoUTC_ms = Date.UTC(2025, 10 /*nov=10*/, 24, 13, 55, 0);
+
+    const contadorEl = document.getElementById('contador');
+    const enableBtn = document.getElementById('enableSound');
+    const app = document.getElementById('app');
+
+    // WebAudio para generar los 3 "bips" por segundo
+    let audioCtx = null;
+    let sonidoActivado = false;
+    let tickTimeout = null;
+    let intervalId = null;
+
+    function crearAudioContextSiNecesario() {
+      if (!audioCtx) {
+        try {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        } catch(e) {
+          console.warn("AudioContext no disponible:", e);
+          audioCtx = null;
+        }
+      }
+    }
+
+    // Genera un beep breve en una frecuencia dada durante duration ms
+    function beep(frequency = 800, startTime = 0, duration = 0.06) {
+      if (!audioCtx) return;
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = 'sine';
+      o.frequency.value = frequency;
+      g.gain.setValueAtTime(0.0001, audioCtx.currentTime + startTime);
+      g.gain.exponentialRampToValueAtTime(0.8, audioCtx.currentTime + startTime + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + startTime + duration);
+      o.connect(g);
+      g.connect(audioCtx.destination);
+      o.start(audioCtx.currentTime + startTime);
+      o.stop(audioCtx.currentTime + startTime + duration + 0.02);
+    }
+
+    // Efecto "bip bip bip" por segundo: tres bips cortos separados
+    function playTick() {
+      if (!sonidoActivado) return;
+      // usar scheduling relativo al audioCtx.currentTime para ser preciso
+      const now = 0;
+      beep(880, now + 0.00, 0.06);
+      beep(880, now + 0.18, 0.06);
+      beep(880, now + 0.36, 0.06);
+    }
+
+    // Actualiza el DOM con días/horas/minutos/segundos
+    function actualizarCuentaAtras() {
+      const ahora = Date.now();
+      let diff = objetivoUTC_ms - ahora;
+
+      if (diff <= 0) {
+        // Fin de la cuenta atrás: hacer que la página "desaparezca"
+        // Eliminamos todo el contenido visual del documento
+        try {
+          // limpiar audio
+          if (audioCtx) {
+            audioCtx.close().catch(()=>{});
+            audioCtx = null;
+          }
+        } catch(e){}
+
+        // Remover todo el HTML (deja pantalla en negro)
+        document.documentElement.innerHTML = '';
+        // También intentamos cerrar la ventana si fue abierta por script (probablemente fallará)
+        try { window.close(); } catch(e) {}
+        return; // termina ejecución
+      }
+
+      const segundosTotales = Math.floor(diff / 1000);
+      const dias = Math.floor(segundosTotales / (3600 * 24));
+      const horas = Math.floor((segundosTotales % (3600 * 24)) / 3600);
+      const minutos = Math.floor((segundosTotales % 3600) / 60);
+      const segundos = segundosTotales % 60;
+
+      // Formato con dos dígitos
+      const hh = String(horas).padStart(2, '0');
+      const mm = String(minutos).padStart(2, '0');
+      const ss = String(segundos).padStart(2, '0');
+
+      contadorEl.innerHTML = `${dias}d ${hh}:${mm}:${ss}`;
+
+      // reproducimos sonido justo después de actualizar (pero evitar overlap)
+      playTick();
+    }
+
+    // Inicia el intervalo cada 1s (ajustado para mantenerse sincronizado)
+    function iniciarIntervalo() {
+      if (intervalId) return;
+      // llamada inmediata
+      actualizarCuentaAtras();
+
+      // Usamos setInterval simple de 1000ms; el audio se programa en cada tick.
+      intervalId = setInterval(actualizarCuentaAtras, 1000);
+    }
+
+    // Botón para activar sonido (necesario por autoplay policies)
+    enableBtn.addEventListener('click', function onEnable() {
+      crearAudioContextSiNecesario();
+      // Intenta despertar audio context si está suspendido (requerido en algunos navegadores)
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(()=>{});
+      }
+      sonidoActivado = true;
+      enableBtn.classList.add('hidden');
+      enableBtn.removeEventListener('click', onEnable);
+      iniciarIntervalo();
+    });
+
+    // Si el usuario no activa sonido, aún iniciamos la cuenta atrás (sin sonido)
+    // Para evitar que la página muestre el botón eternamente, escuchamos interacción mínima:
+    function onFirstInteraction() {
+      // si el usuario hace cualquier interacción diferente al botón, arrancamos cuenta atrás (sin sonido)
+      iniciarIntervalo();
+      window.removeEventListener('keydown', onFirstInteraction);
+      window.removeEventListener('click', onFirstInteraction);
+      window.removeEventListener('touchstart', onFirstInteraction);
+    }
+    window.addEventListener('keydown', onFirstInteraction, {once:true});
+    window.addEventListener('click', onFirstInteraction, {once:true});
+    window.addEventListener('touchstart', onFirstInteraction, {once:true});
+
+    // Inicializamos pero no arrancamos sonido hasta interacción
+    // Si el usuario jamás interacciona, la cuenta empezará en la primera interacción mínima
+    // y el botón seguirá ahí para activar sonido si se desea.
+    // (Esto evita que la UX sea bloqueada por políticas de autoplay.)
+  </script>
+</body>
+</html>
